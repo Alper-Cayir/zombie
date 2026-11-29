@@ -1178,6 +1178,8 @@ void bindRandomWalkStructures(nb::module_ m, std::string typeStr)
             "Resets statistics.")
         .def("get_estimated_solution", &zombie::SampleStatistics<T, DIM>::getEstimatedSolution,
             "Returns estimated solution.")
+        .def("get_estimated_solution_variance", &zombie::SampleStatistics<T, DIM>::getEstimatedSolutionVariance,
+            "Returns sample variance of the individual solution estimates.")
         .def("get_estimated_gradient", nb::overload_cast<int>(
             &zombie::SampleStatistics<T, DIM>::getEstimatedGradient, nb::const_),
             "Returns estimated gradient for specified channel.",
@@ -1198,6 +1200,9 @@ void bindRandomWalkStructures(nb::module_ m, std::string typeStr)
             "dist_to_absorbing_boundary"_a, "dist_to_reflecting_boundary"_a)
         .def("reset", &zombie::SamplePoint<T, DIM>::reset,
             "Resets the solution data.")
+        .def("set_seed", &zombie::SamplePoint<T, DIM>::setSeed,
+            "Fixes the random number generator seed and stream, so that solving with the same\nseed and stream reproduces the same random walks. Distinct streams give distinct\nsequences for the same seed. By default the seed comes from the system clock.",
+            "seed"_a, "stream"_a=1)
         .def_rw("pt", &zombie::SamplePoint<T, DIM>::pt)
         .def_rw("normal", &zombie::SamplePoint<T, DIM>::normal)
         .def_rw("direction_for_derivative", &zombie::SamplePoint<T, DIM>::directionForDerivative)

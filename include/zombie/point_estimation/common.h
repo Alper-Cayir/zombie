@@ -162,15 +162,28 @@ struct SamplePoint {
                 estimationQuantity(estimationQuantity_), pdf(pdf_),
                 distToAbsorbingBoundary(distToAbsorbingBoundary_),
                 distToReflectingBoundary(distToReflectingBoundary_),
-                estimateBoundaryNormalAligned(false) {
+                estimateBoundaryNormalAligned(false),
+                hasFixedSeed(false), fixedSeed(0), fixedStream(1) {
         directionForDerivative = Vector<DIM>::Zero();
         directionForDerivative(0) = 1.0f;
         reset();
     }
 
+    // fixes the seed and stream of the random number generator, so that solving
+    // with the same seed and stream always reproduces the same random walks;
+    // distinct streams give distinct sequences for the same seed (e.g., one stream
+    // per sample point); by default (i.e., if this function is never called) the
+    // generator is seeded from the system clock
+    void setSeed(uint64_t seed, uint64_t stream=1) {
+        hasFixedSeed = true;
+        fixedSeed = seed;
+        fixedStream = stream;
+        rng = pcg32(fixedSeed, fixedStream);
+    }
+
     // resets solution data
     void reset() {
-        rng = seedRng();
+        rng = hasFixedSeed ? pcg32(fixedSeed, fixedStream) : seedRng();
         firstSphereRadius = 0.0f;
         robinCoeff = 0.0f;
         solution = T(0.0f);
@@ -192,6 +205,9 @@ struct SamplePoint {
     float robinCoeff;                            // not populated by WoSt, but available for downstream use (e.g. BVC, RWS)
     T solution, normalDerivative, contribution;  // not populated by WoSt, but available for downstream use (e.g. BVC, RWS)
     bool estimateBoundaryNormalAligned;
+    bool hasFixedSeed;                           // set by setSeed
+    uint64_t fixedSeed;                          // set by setSeed
+    uint64_t fixedStream;                        // set by setSeed
 };
 
 // NOTE: For data with multiple channels (e.g., 2D or 3D positions, rgb etc.),
