@@ -260,6 +260,10 @@ try:
     Utils.get_dense_grid_indicator_callback = _dim_func(Utils, "get_dense_grid_indicator_callback")
     Utils.get_dense_grid_robin_coefficient_callback = _dim_func(Utils, "get_dense_grid_robin_coefficient_callback")
 
+    # per-face Robin callbacks are registered for single-channel values only (channels=1)
+    Utils.get_per_face_robin_callback = _dim_channels_func(Utils, "get_per_face_robin_callback")
+    Utils.get_per_face_robin_coefficient_callback = _dim_func(Utils, "get_per_face_robin_coefficient_callback")
+
     # ==================== Clean up ====================
 
     del _name

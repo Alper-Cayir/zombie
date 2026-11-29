@@ -9,6 +9,8 @@
 
 #include <zombie/core/distributions.h>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <fcpw/utilities/scene_loader.h>
 #include <zombie/utils/sdf_grid_geometric_queries.h>
 #include <zombie/utils/reflectance_boundary_bvh/baseline.h>
@@ -150,6 +152,21 @@ void populateGeometricQueriesForRobinBoundary(FcpwRobinBoundaryHandler<DIM>& rob
                                               GeometricQueries<DIM>& geometricQueries);
 
 inline std::function<float(float)> getBranchTraversalWeightCallback(float minRadialDist=1e-2f);
+
+// returns Robin condition and coefficient callbacks that are constant on each face of the boundary
+// mesh of a Robin boundary handler (line segments in 2D, triangles in 3D). Values are given per face,
+// in the same order as the indices passed to buildAccelerationStructure. A callback returns the value
+// of the face closest to the query point, found with the handler's acceleration structure; the same
+// value is returned on both sides of a face. At points equidistant to several faces (e.g., on a shared
+// edge or vertex), the value of one of those faces is returned.
+// NOTE: the returned callbacks reference the boundary handler, which must be kept alive (and must not
+// be rebuilt) while the callbacks are in use.
+template <typename T, size_t DIM>
+std::function<T(const Vector<DIM>&, const Vector<DIM>&, bool)> getPerFaceRobinCallback(
+    FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler, const std::vector<T>& values);
+template <size_t DIM>
+std::function<float(const Vector<DIM>&, const Vector<DIM>&, bool)> getPerFaceRobinCoefficientCallback(
+    FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler, const std::vector<float>& values);
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Implementation
@@ -1395,6 +1412,73 @@ inline std::function<float(float)> getBranchTraversalWeightCallback(float minRad
         float r = std::max(std::sqrt(r2), minRadialDist);
         return std::fabs(harmonicGreensFn.evaluate(r));
     };
+}
+
+template <size_t DIM, typename RobinAggregateType>
+std::function<int(const Vector<DIM>&)> getClosestFaceIndexCallbackForAggregate(RobinAggregateType *robinBoundaryAggregate)
+{
+    return [robinBoundaryAggregate](const Vector<DIM>& x) -> int {
+        fcpw::Interaction<DIM> interaction;
+        fcpw::BoundingSphere<DIM> sphere(x, fcpw::maxFloat);
+        bool found = robinBoundaryAggregate->findClosestPoint(sphere, interaction, false);
+
+        return found ? interaction.primitiveIndex : -1;
+    };
+}
+
+template <size_t DIM>
+std::function<int(const Vector<DIM>&)> getClosestRobinBoundaryFaceIndexCallback(FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler,
+                                                                              const std::string& caller)
+{
+    // NOTE: checks the aggregates in the same order as populateGeometricQueriesForRobinBoundary
+    if (robinBoundaryHandler.baseline) {
+        return getClosestFaceIndexCallbackForAggregate<DIM>(robinBoundaryHandler.baseline.get());
+
+#ifdef FCPW_USE_ENOKI
+    } else if (robinBoundaryHandler.mbvh) {
+        return getClosestFaceIndexCallbackForAggregate<DIM>(robinBoundaryHandler.mbvh.get());
+#endif
+    } else if (robinBoundaryHandler.bvh) {
+        return getClosestFaceIndexCallbackForAggregate<DIM>(robinBoundaryHandler.bvh.get());
+    }
+
+    throw std::invalid_argument(caller + ": the Robin boundary handler has no acceleration structure; "
+                                "call buildAccelerationStructure first");
+}
+
+template <typename T, size_t DIM>
+std::function<T(const Vector<DIM>&, const Vector<DIM>&, bool)> getPerFaceCallbackForRobinBoundary(
+    FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler, const std::vector<T>& values, const std::string& caller)
+{
+    // the soup stores DIM vertex indices per face
+    size_t nFaces = robinBoundaryHandler.soup.indices.size()/DIM;
+    if (values.size() != nFaces) {
+        throw std::invalid_argument(caller + ": expected one value per boundary face (" + std::to_string(nFaces) +
+                                    "), got " + std::to_string(values.size()));
+    }
+
+    std::function<int(const Vector<DIM>&)> closestFaceIndex =
+        getClosestRobinBoundaryFaceIndexCallback<DIM>(robinBoundaryHandler, caller);
+
+    return [closestFaceIndex, values](const Vector<DIM>& x, const Vector<DIM>& n,
+                                      bool returnBoundaryNormalAlignedValue) -> T {
+        int faceIndex = closestFaceIndex(x);
+        return faceIndex >= 0 ? values[faceIndex] : T(0.0f);
+    };
+}
+
+template <typename T, size_t DIM>
+std::function<T(const Vector<DIM>&, const Vector<DIM>&, bool)> getPerFaceRobinCallback(
+    FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler, const std::vector<T>& values)
+{
+    return getPerFaceCallbackForRobinBoundary<T, DIM>(robinBoundaryHandler, values, "getPerFaceRobinCallback");
+}
+
+template <size_t DIM>
+std::function<float(const Vector<DIM>&, const Vector<DIM>&, bool)> getPerFaceRobinCoefficientCallback(
+    FcpwRobinBoundaryHandler<DIM>& robinBoundaryHandler, const std::vector<float>& values)
+{
+    return getPerFaceCallbackForRobinBoundary<float, DIM>(robinBoundaryHandler, values, "getPerFaceRobinCoefficientCallback");
 }
 
 } // zombie

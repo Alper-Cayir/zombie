@@ -919,6 +919,11 @@ void bindPDECoefficientCallbacks(nb::module_ m, std::string typeStr)
                "grid_data"_a, "grid_data_boundary_normal_aligned"_a, "grid_shape"_a,
                "grid_min"_a, "grid_max"_a, "enable_interpolation"_a=false,
                "Returns a dense grid coefficient callback.");
+
+    utils_m.def(("get_per_face_robin_coefficient_callback" + typeStr).c_str(),
+               &zombie::getPerFaceRobinCoefficientCallback<DIM>,
+               "robin_boundary_handler"_a, "values"_a, nb::keep_alive<0, 1>(),
+               "Returns a coefficient callback that is constant on each face of the Robin boundary handler's mesh.\nvalues holds one value per face, in the order of the mesh indices; the value of the face closest to the query point is returned, on both sides of the face.\nNOTE: the returned callback keeps the boundary handler alive; its acceleration structure must not be rebuilt while the callback is in use.");
 }
 
 template <typename T, size_t DIM>
@@ -1107,6 +1112,11 @@ void bindPDERobinCallbacks(nb::module_ m, std::string typeStr)
                    "grid_data"_a, "grid_data_boundary_normal_aligned"_a, "grid_shape"_a,
                    "grid_min"_a, "grid_max"_a, "enable_interpolation"_a=false,
                    "Returns a dense grid robin boundary condition callback.");
+
+        utils_m.def(("get_per_face_robin_callback" + typeStr).c_str(),
+                   &zombie::getPerFaceRobinCallback<T, DIM>,
+                   "robin_boundary_handler"_a, "values"_a, nb::keep_alive<0, 1>(),
+                   "Returns a robin boundary condition callback that is constant on each face of the Robin boundary handler's mesh.\nvalues holds one value per face, in the order of the mesh indices; the value of the face closest to the query point is returned, on both sides of the face.\nNOTE: the returned callback keeps the boundary handler alive; its acceleration structure must not be rebuilt while the callback is in use.");
 
     } else {
         utils_m.def(("get_dense_grid_robin_callback" + typeStr).c_str(),
