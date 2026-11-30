@@ -422,7 +422,9 @@ inline void bindNonTemplatedLibraryResources(nb::module_ m)
         .def_rw("ignore_absorbing_boundary_contribution", &zombie::WalkSettings::ignoreAbsorbingBoundaryContribution)
         .def_rw("ignore_reflecting_boundary_contribution", &zombie::WalkSettings::ignoreReflectingBoundaryContribution)
         .def_rw("ignore_source_contribution", &zombie::WalkSettings::ignoreSourceContribution)
-        .def_rw("print_logs", &zombie::WalkSettings::printLogs);
+        .def_rw("print_logs", &zombie::WalkSettings::printLogs)
+        .def_rw("r_clamp", &zombie::WalkSettings::rClamp,
+                "Smallest distance at which the Green's function is evaluated for boundary samples in walk on stars (default 1e-4).");
 
     nb::module_ utils_m = m.def_submodule("Utils", "Utilities module");
 

@@ -37,7 +37,8 @@ struct WalkSettings {
                  ignoreAbsorbingBoundaryContribution(false),
                  ignoreReflectingBoundaryContribution(false),
                  ignoreSourceContribution(false),
-                 printLogs(false) {}
+                 printLogs(false),
+                 rClamp(1e-4f) {}
     WalkSettings(float epsilonShellForAbsorbingBoundary_,
                  float epsilonShellForReflectingBoundary_,
                  float silhouettePrecision_,
@@ -69,7 +70,8 @@ struct WalkSettings {
                  ignoreAbsorbingBoundaryContribution(ignoreAbsorbingBoundaryContribution_),
                  ignoreReflectingBoundaryContribution(ignoreReflectingBoundaryContribution_),
                  ignoreSourceContribution(ignoreSourceContribution_),
-                 printLogs(printLogs_) {}
+                 printLogs(printLogs_),
+                 rClamp(1e-4f) {}
 
     // members
     float epsilonShellForAbsorbingBoundary;
@@ -88,6 +90,12 @@ struct WalkSettings {
     bool ignoreReflectingBoundaryContribution;
     bool ignoreSourceContribution;
     bool printLogs;
+    // smallest distance at which the Green's function is evaluated for boundary
+    // samples in walk on stars, i.e., G is evaluated at max(rClamp, distance);
+    // the clamp bounds the variance of the estimator, but it also removes part of
+    // the boundary contribution from samples closer than rClamp, so a smaller
+    // value reduces that bias near reflecting boundaries
+    float rClamp;
 };
 
 template <typename T, size_t DIM>
