@@ -551,18 +551,15 @@ void WalkOnStars<T, DIM>::estimateSolution(const PDE<T, DIM>& pde,
     // for problems with double-sided boundary conditions, initialize the direction
     // of approach for walks, and flip the current normal orientation if the geometry
     // is front-facing
-    Vector<DIM> currentNormal = samplePt.normal;
-    Vector<DIM> prevDirection = samplePt.normal;
+    // NOTE: the sign is chosen first and applied in a single copy; with MSVC (19.52,
+    // /O2) an in-place conditional flip of both vectors was miscompiled, leaving
+    // them corrupted even when the flip was not taken
+    bool flipNormalOrientation = walkSettings.solveDoubleSided &&
+                                 samplePt.type == SampleType::OnReflectingBoundary &&
+                                 samplePt.estimateBoundaryNormalAligned;
+    Vector<DIM> currentNormal = samplePt.normal*(flipNormalOrientation ? -1.0f : 1.0f);
+    Vector<DIM> prevDirection = currentNormal;
     float prevDistance = std::numeric_limits<float>::max();
-    bool flipNormalOrientation = false;
-
-    if (walkSettings.solveDoubleSided && samplePt.type == SampleType::OnReflectingBoundary) {
-        if (samplePt.estimateBoundaryNormalAligned) {
-            currentNormal *= -1.0f;
-            prevDirection *= -1.0f;
-            flipNormalOrientation = true;
-        }
-    }
 
     // precompute the first sphere radius for all walks
     if (!hasPrevEstimates) {
