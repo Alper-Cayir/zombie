@@ -1286,6 +1286,138 @@ void populateStarRadiusQueryForNeumannBoundary(const NeumannBoundaryAggregateTyp
     }
 }
 
+namespace polar_sampling_detail {
+
+// 2D frame of a plane for the inside test: drop the axis where |n| is largest and keep
+// the other two in cyclic order, so the 2D cross product equals that component of the
+// 3D cross product; s is the sign of the dropped component (orientation of the plane)
+struct PlaneFrame { int iu, iv; float s; };
+
+inline PlaneFrame computePlaneFrame(const Vector3& n)
+{
+    int k = 0;
+    if (std::fabs(n[1]) > std::fabs(n[k])) k = 1;
+    if (std::fabs(n[2]) > std::fabs(n[k])) k = 2;
+    return PlaneFrame{(k + 1)%3, (k + 2)%3, n[k] >= 0.0f ? 1.0f : -1.0f};
+}
+
+inline bool lexicographicallyLess(const Vector3& a, const Vector3& b)
+{
+    if (a[0] != b[0]) return a[0] < b[0];
+    if (a[1] != b[1]) return a[1] < b[1];
+    return a[2] < b[2];
+}
+
+// checks whether the in-plane offset o (relative to the plane point p) lies on the inner
+// side of the triangle edge a -> b; the edge function is always evaluated with the edge
+// in a fixed (lexicographic) direction, so two triangles sharing an edge get exactly
+// opposite values, and a point exactly on the edge belongs to the triangle that runs
+// along the edge in that fixed direction (half-open rule); the edge function is written
+// as cross(c1 - c0, o) + cross(c0, c1) so a small offset o is never added to a large one
+inline bool isOnInnerSideOfEdge(const Vector3& a, const Vector3& b, const Vector3& p,
+                                const Vector3& o, const PlaneFrame& frame)
+{
+    bool fixedDirection = lexicographicallyLess(a, b);
+    Vector3 c0 = (fixedDirection ? a : b) - p;
+    Vector3 c1 = (fixedDirection ? b : a) - p;
+    Vector3 e = c1 - c0;
+    float value = (e[frame.iu]*o[frame.iv] - e[frame.iv]*o[frame.iu]) +
+                  (c0[frame.iu]*c1[frame.iv] - c0[frame.iv]*c1[frame.iu]);
+    if (value == 0.0f) return fixedDirection;
+
+    return (fixedDirection ? frame.s : -frame.s)*value > 0.0f;
+}
+
+inline bool isInsideTriangle(const Vector3& pa, const Vector3& pb, const Vector3& pc,
+                             const Vector3& p, const Vector3& o, const PlaneFrame& frame)
+{
+    return isOnInnerSideOfEdge(pa, pb, p, o, frame) &&
+           isOnInnerSideOfEdge(pb, pc, p, o, frame) &&
+           isOnInnerSideOfEdge(pc, pa, p, o, frame);
+}
+
+} // namespace polar_sampling_detail
+
+// Mixture sampling of the reflecting boundary in 3D: a triangle overlapping the query ball
+// is selected by the aggregate's own sampling (with probability P = pdf*area, since the
+// aggregate samples the selected triangle uniformly by area). A coin then picks one of two
+// ways to draw the point in that triangle:
+//   uniform: the aggregate's own uniform-area point, density p_uniform = 1/area;
+//   polar:   a point in the triangle's plane with density p_polar = 1/(2 pi (R - d) r)
+//            per unit area, where r is the distance to the query point x and d the
+//            distance from x to the plane (r uniform in [d, R], angle uniform), rejected
+//            if outside the triangle; p_polar = 0 outside the ball.
+// The returned pdf is P*(0.5 p_uniform + 0.5 p_polar), both evaluated at the returned
+// point (balance heuristic). This is unbiased, keeps G/pdf bounded near x (polar part)
+// and stays efficient when the ball covers many triangles (uniform part). The inside
+// test of polar points works on the in-plane offset from the foot point of x, which
+// keeps precision near x, with a half-open rule on edges.
+template <typename RobinBoundaryAggregateType>
+void populatePolarSamplerForReflectingBoundary(const RobinBoundaryAggregateType *reflectingBoundaryAggregate,
+                                               const fcpw::PolygonSoup<3> *soup,
+                                               std::function<float(float)> branchTraversalWeight,
+                                               GeometricQueries<3>& geometricQueries)
+{
+    if (!reflectingBoundaryAggregate) return;
+
+    geometricQueries.sampleReflectingBoundaryPolar = [reflectingBoundaryAggregate, soup, branchTraversalWeight](
+                                                     const Vector3& x, float radius, const Vector3& randNums,
+                                                     float u1, float u2, float u3,
+                                                     BoundarySample<3>& boundarySample) -> bool {
+        // select a triangle
+        Vector3 queryPt = x;
+        fcpw::BoundingSphere<3> querySphere(queryPt, radius*radius);
+        fcpw::Interaction<3> queryInteraction;
+        int nHits = reflectingBoundaryAggregate->intersect(querySphere, queryInteraction,
+                                                           randNums, branchTraversalWeight);
+        if (nHits < 1) return false;
+
+        int t = queryInteraction.primitiveIndex;
+        const Vector3& pa = soup->positions[soup->indices[3*t + 0]];
+        const Vector3& pb = soup->positions[soup->indices[3*t + 1]];
+        const Vector3& pc = soup->positions[soup->indices[3*t + 2]];
+        Vector3 n = (pb - pa).cross(pc - pa); // as in fcpw::Triangle::samplePoint
+        float doubleArea = n.norm();
+        n /= doubleArea;
+        float selectionPdf = queryInteraction.d*0.5f*doubleArea; // aggregate pdf = P*2/doubleArea
+
+        float signedDist = n.dot(x - pa);
+        float d = std::fabs(signedDist);
+        if (d >= radius) return false; // no point of the triangle inside the ball
+
+        if (u3 < 0.5f) {
+            // polar sample in the triangle's plane
+            Vector3 p = x - signedDist*n;
+            float r = d + u1*(radius - d);
+            float rho = std::sqrt(std::max(r*r - d*d, 0.0f));
+            Vector3 e1 = (pb - pa).normalized();
+            Vector3 e2 = n.cross(e1);
+            float theta = 2.0f*float(M_PI)*u2;
+            Vector3 o = rho*(std::cos(theta)*e1 + std::sin(theta)*e2);
+            if (!polar_sampling_detail::isInsideTriangle(pa, pb, pc, p, o,
+                                                         polar_sampling_detail::computePlaneFrame(n))) {
+                return false;
+            }
+
+            boundarySample.pt = p + o;
+
+        } else {
+            // the aggregate's uniform-area sample
+            boundarySample.pt = queryInteraction.p;
+        }
+
+        // mixture density at the returned point; at dist = 0 the pdf is infinite and
+        // the sample contributes 0
+        boundarySample.normal = n;
+        float dist = (boundarySample.pt - x).norm();
+        float uniformPdf = 2.0f/doubleArea;
+        float polarPdf = dist < radius ? 1.0f/(2.0f*float(M_PI)*(radius - d)*dist) : 0.0f;
+        boundarySample.pdf = selectionPdf*(0.5f*uniformPdf + 0.5f*polarPdf);
+
+        return true;
+    };
+}
+
 template <size_t DIM, typename RobinBoundaryAggregateType>
 void populateStarRadiusQueryForRobinBoundary(const RobinBoundaryAggregateType *reflectingBoundaryAggregate,
                                              GeometricQueries<DIM>& geometricQueries)
@@ -1380,6 +1512,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, branchTraversalWeight, geometricQueries);
         populateStarRadiusQueryForRobinBoundary<3, RobinAggregateType>(
             reflectingBoundaryAggregate, geometricQueries);
+        populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
 
 #ifdef FCPW_USE_ENOKI
     } else if (robinBoundaryHandler.mbvh) {
@@ -1392,6 +1526,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, branchTraversalWeight, geometricQueries);
         populateStarRadiusQueryForRobinBoundary<3, RobinAggregateType>(
             reflectingBoundaryAggregate, geometricQueries);
+        populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
 #endif
     } else if (robinBoundaryHandler.bvh) {
         using RobinAggregateType = ReflectanceBvh<3, ReflectanceBvhNode<3>,
@@ -1402,6 +1538,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, branchTraversalWeight, geometricQueries);
         populateStarRadiusQueryForRobinBoundary<3, RobinAggregateType>(
             reflectingBoundaryAggregate, geometricQueries);
+        populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
     }
 }
 

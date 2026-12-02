@@ -38,7 +38,8 @@ struct WalkSettings {
                  ignoreReflectingBoundaryContribution(false),
                  ignoreSourceContribution(false),
                  printLogs(false),
-                 rClamp(1e-4f) {}
+                 rClamp(1e-4f),
+                 polarBoundarySampling(false) {}
     WalkSettings(float epsilonShellForAbsorbingBoundary_,
                  float epsilonShellForReflectingBoundary_,
                  float silhouettePrecision_,
@@ -71,7 +72,8 @@ struct WalkSettings {
                  ignoreReflectingBoundaryContribution(ignoreReflectingBoundaryContribution_),
                  ignoreSourceContribution(ignoreSourceContribution_),
                  printLogs(printLogs_),
-                 rClamp(1e-4f) {}
+                 rClamp(1e-4f),
+                 polarBoundarySampling(false) {}
 
     // members
     float epsilonShellForAbsorbingBoundary;
@@ -96,6 +98,15 @@ struct WalkSettings {
     // the boundary contribution from samples closer than rClamp, so a smaller
     // value reduces that bias near reflecting boundaries
     float rClamp;
+    // when true, walk on stars samples the reflecting boundary inside the star from an
+    // equal mixture of uniform-area sampling and sampling with density proportional to
+    // 1/r around the walk location (polar sampling in the plane of the selected
+    // triangle), weighted by the mixture density, so that G/pdf stays bounded near the
+    // walk without losing efficiency when the star covers many triangles; uses three
+    // extra random numbers per boundary sample, and falls back to the uniform sampler
+    // when the geometric queries do not provide it (currently provided for 3D FCPW
+    // Robin boundaries)
+    bool polarBoundarySampling;
 };
 
 template <typename T, size_t DIM>

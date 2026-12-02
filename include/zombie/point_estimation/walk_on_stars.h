@@ -200,9 +200,22 @@ void WalkOnStars<T, DIM>::computeReflectingBoundaryContribution(const PDE<T, DIM
         BoundarySample<DIM> boundarySample;
         Vector<DIM> randNumsForBoundarySampling;
         for (int i = 0; i < DIM; i++) randNumsForBoundarySampling[i] = rng.nextFloat();
-        if (queries.sampleReflectingBoundary(state.currentPt, starRadius,
-                                             randNumsForBoundarySampling,
-                                             boundarySample)) {
+        bool sampled = false;
+        if (walkSettings.polarBoundarySampling && queries.sampleReflectingBoundaryPolar) {
+            float u1 = rng.nextFloat();
+            float u2 = rng.nextFloat();
+            float u3 = rng.nextFloat();
+            sampled = queries.sampleReflectingBoundaryPolar(state.currentPt, starRadius,
+                                                            randNumsForBoundarySampling,
+                                                            u1, u2, u3, boundarySample);
+
+        } else {
+            sampled = queries.sampleReflectingBoundary(state.currentPt, starRadius,
+                                                       randNumsForBoundarySampling,
+                                                       boundarySample);
+        }
+
+        if (sampled) {
             Vector<DIM> directionToSample = boundarySample.pt - state.currentPt;
             float distToSample = directionToSample.norm();
             float alpha = state.onReflectingBoundary ? 2.0f : 1.0f;

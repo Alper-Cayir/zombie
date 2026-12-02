@@ -103,6 +103,13 @@ struct GeometricQueries {
     // samples a point on the reflecting boundary
     std::function<bool(const Vector<DIM>&, float, const Vector<DIM>&, BoundarySample<DIM>&)> sampleReflectingBoundary;
 
+    // samples a point on the reflecting boundary from an equal mixture of uniform-area
+    // sampling and sampling with density proportional to 1/r around the query point
+    // (optional; empty unless provided by the geometry backend); the three floats are
+    // the extra random numbers for the distance, the angle and the choice of method
+    std::function<bool(const Vector<DIM>&, float, const Vector<DIM>&, float, float, float,
+                       BoundarySample<DIM>&)> sampleReflectingBoundaryPolar;
+
     // computes the radius of a star-shaped region on the reflecting boundary
     std::function<float(const Vector<DIM>&, float, float, float, bool)> computeStarRadiusForReflectingBoundary;
 
