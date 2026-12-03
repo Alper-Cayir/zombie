@@ -69,6 +69,17 @@ struct GeometricQueries {
     bool domainIsWatertight;
     Vector<DIM> domainMin, domainMax;
 
+    // when true, closest-hit ray queries and line-of-sight tests against the boundary call the
+    // geometry backend's robust ray query instead of its default one; with the FCPW backend that
+    // is, for triangles (3D), the watertight test of Woop, Benthin and Wald (Watertight
+    // Ray/Triangle Intersection, JCGT 2013) with conservative BVH traversal: a ray aimed at an
+    // edge shared by two triangles hits one of them, and only exactly parallel rays are skipped,
+    // where the default test also skips rays at a small fixed angle-and-area threshold; ray
+    // directions are passed with -0 components replaced by +0, which the robust set-up needs;
+    // for line segments (2D) the backend's robust test is its default test; false (the default)
+    // keeps the original queries; the flag is read at query time
+    bool robustRayQueries;
+
     // computes the distance to the boundary
     std::function<float(const Vector<DIM>&, bool)> computeDistToAbsorbingBoundary;
     std::function<float(const Vector<DIM>&, bool)> computeDistToReflectingBoundary;
@@ -139,7 +150,8 @@ hasNonEmptyAbsorbingBoundary(false),
 hasNonEmptyReflectingBoundary(false),
 domainIsWatertight(true),
 domainMin(Vector<DIM>::Constant(std::numeric_limits<float>::lowest())),
-domainMax(Vector<DIM>::Constant(std::numeric_limits<float>::max()))
+domainMax(Vector<DIM>::Constant(std::numeric_limits<float>::max())),
+robustRayQueries(false)
 {
     populate();
 }
@@ -152,7 +164,8 @@ hasNonEmptyAbsorbingBoundary(false),
 hasNonEmptyReflectingBoundary(false),
 domainIsWatertight(domainIsWatertight_),
 domainMin(domainMin_),
-domainMax(domainMax_)
+domainMax(domainMax_),
+robustRayQueries(false)
 {
     populate();
 }

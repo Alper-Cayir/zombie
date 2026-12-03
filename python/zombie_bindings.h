@@ -53,6 +53,10 @@ template <size_t DIM>
 using IntersectUnionedBoundaryFunc = std::function<bool(const zombie::Vector<DIM>&, const zombie::Vector<DIM>&,
                                                         const zombie::Vector<DIM>&, float, bool, bool,
                                                         zombie::IntersectionPoint<DIM>&)>;
+template <size_t DIM>
+using LineOfSightFunc = std::function<bool(const zombie::Vector<DIM>&, const zombie::Vector<DIM>&,
+                                           const zombie::Vector<DIM>&, const zombie::Vector<DIM>&,
+                                           bool, bool)>;
 template <typename T, size_t DIM>
 using FloatNToTypeFunc = std::function<T(const zombie::Vector<DIM>&)>;
 template <typename T, size_t DIM>
@@ -70,6 +74,8 @@ NB_MAKE_OPAQUE(IntIntToVoidFunc)                                       // report
 NB_MAKE_OPAQUE(VoidToFloatFunc)                                        // computeSignedVolume
 NB_MAKE_OPAQUE(IntersectBoundaryFunc<2>)                               // intersectAbsorbingBoundary, intersectReflectingBoundary
 NB_MAKE_OPAQUE(IntersectBoundaryFunc<3>)                               // intersectAbsorbingBoundary, intersectReflectingBoundary
+NB_MAKE_OPAQUE(LineOfSightFunc<2>)                                     // intersectsWithReflectingBoundary
+NB_MAKE_OPAQUE(LineOfSightFunc<3>)                                     // intersectsWithReflectingBoundary
 NB_MAKE_OPAQUE(IntersectUnionedBoundaryFunc<2>)                        // intersectBoundary
 NB_MAKE_OPAQUE(IntersectUnionedBoundaryFunc<3>)                        // intersectBoundary
 NB_MAKE_OPAQUE(FloatNToTypeFunc<bool, 2>)                              // insideDomain, insideBoundingDomain, outsideBoundingDomain, hasReflectingBoundaryConditions, insideSolveRegion
@@ -479,6 +485,15 @@ void bindIntersectBoundaryFuncs(nb::module_ m)
                             zombie::IntersectionPoint<DIM>& g) -> bool {
             return callback(a, b, c, d, e, f, g);
         });
+
+    funcStr = "func<bool(" + vectorStr + ", " + vectorStr + ", " + vectorStr + ", " + vectorStr + ", bool, bool)>";
+    nb::class_<LineOfSightFunc<DIM>>(opaque_types_m, funcStr.c_str())
+        .def("__call__", [](const LineOfSightFunc<DIM>& callback,
+                            const zombie::Vector<DIM>& xi, const zombie::Vector<DIM>& xj,
+                            const zombie::Vector<DIM>& ni, const zombie::Vector<DIM>& nj,
+                            bool offseti, bool offsetj) -> bool {
+            return callback(xi, xj, ni, nj, offseti, offsetj);
+        });
 }
 
 template <typename T, size_t DIM>
@@ -571,6 +586,7 @@ void bindCoreGeometryStructures(nb::module_ m, std::string typeStr)
         .def_ro("has_non_empty_absorbing_boundary", &zombie::GeometricQueries<DIM>::hasNonEmptyAbsorbingBoundary)
         .def_ro("has_non_empty_reflecting_boundary", &zombie::GeometricQueries<DIM>::hasNonEmptyReflectingBoundary)
         .def_ro("domain_is_watertight", &zombie::GeometricQueries<DIM>::domainIsWatertight)
+        .def_rw("robust_ray_queries", &zombie::GeometricQueries<DIM>::robustRayQueries)
         .def_ro("domain_min", &zombie::GeometricQueries<DIM>::domainMin)
         .def_ro("domain_max", &zombie::GeometricQueries<DIM>::domainMax)
         .def_ro("compute_dist_to_absorbing_boundary", &zombie::GeometricQueries<DIM>::computeDistToAbsorbingBoundary)
@@ -579,6 +595,7 @@ void bindCoreGeometryStructures(nb::module_ m, std::string typeStr)
         .def_ro("intersect_absorbing_boundary", &zombie::GeometricQueries<DIM>::intersectAbsorbingBoundary)
         .def_ro("intersect_reflecting_boundary", &zombie::GeometricQueries<DIM>::intersectReflectingBoundary)
         .def_ro("intersect_boundary", &zombie::GeometricQueries<DIM>::intersectBoundary)
+        .def_ro("intersects_with_reflecting_boundary", &zombie::GeometricQueries<DIM>::intersectsWithReflectingBoundary)
         .def_ro("inside_domain", &zombie::GeometricQueries<DIM>::insideDomain)
         .def_ro("inside_bounding_domain", &zombie::GeometricQueries<DIM>::insideBoundingDomain)
         .def_ro("outside_bounding_domain", &zombie::GeometricQueries<DIM>::outsideBoundingDomain)

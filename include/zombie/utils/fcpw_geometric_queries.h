@@ -1076,6 +1076,21 @@ void populateSdfGrid(FcpwDirichletBoundaryHandler<DIM>& dirichletBoundaryHandler
     }
 }
 
+// returns the direction with every -0 component replaced by +0, for the watertight ray queries:
+// their set-up picks the near and far box planes per axis with the test d < 0, which is false
+// for -0 while 1/-0 = -inf, so a direction with a -0 component (e.g. one exactly along a
+// coordinate axis) can miss every primitive; relies on IEEE signed zeros (no fast-math)
+template <size_t DIM>
+inline Vector<DIM> withoutNegativeZeros(const Vector<DIM>& dir)
+{
+    Vector<DIM> d = dir;
+    for (size_t i = 0; i < DIM; i++) {
+        if (d(i) == 0.0f) d(i) = 0.0f;
+    }
+
+    return d;
+}
+
 template <size_t DIM>
 void populateGeometricQueriesForDirichletBoundary(FcpwDirichletBoundaryHandler<DIM>& dirichletBoundaryHandler,
                                                   GeometricQueries<DIM>& geometricQueries)
@@ -1121,7 +1136,14 @@ void populateGeometricQueriesForDirichletBoundary(FcpwDirichletBoundaryHandler<D
             Vector<DIM> queryDir = dir;
             fcpw::Ray<DIM> queryRay(queryOrigin, queryDir, tMax);
             fcpw::Interaction<DIM> queryInteraction;
-            bool hit = absorbingBoundaryAggregate->intersect(queryRay, queryInteraction, false);
+            bool hit;
+            if (geometricQueries.robustRayQueries) {
+                fcpw::Ray<DIM> robustRay(queryOrigin, withoutNegativeZeros<DIM>(queryDir), tMax);
+                hit = absorbingBoundaryAggregate->intersectRobust(robustRay, queryInteraction);
+
+            } else {
+                hit = absorbingBoundaryAggregate->intersect(queryRay, queryInteraction, false);
+            }
             if (!hit) return false;
 
             intersectionPt.pt = queryInteraction.p;
@@ -1202,7 +1224,14 @@ void populateGeometricQueriesForReflectingBoundary(const ReflectingBoundaryAggre
             Vector<DIM> queryDir = dir;
             fcpw::Ray<DIM> queryRay(queryOrigin, queryDir, tMax);
             fcpw::Interaction<DIM> queryInteraction;
-            bool hit = reflectingBoundaryAggregate->intersect(queryRay, queryInteraction, false);
+            bool hit;
+            if (geometricQueries.robustRayQueries) {
+                fcpw::Ray<DIM> robustRay(queryOrigin, withoutNegativeZeros<DIM>(queryDir), tMax);
+                hit = reflectingBoundaryAggregate->intersectRobust(robustRay, queryInteraction);
+
+            } else {
+                hit = reflectingBoundaryAggregate->intersect(queryRay, queryInteraction, false);
+            }
             if (!hit) return false;
 
             intersectionPt.pt = queryInteraction.p;
@@ -1238,6 +1267,18 @@ void populateGeometricQueriesForReflectingBoundary(const ReflectingBoundaryAggre
                                                             bool offseti, bool offsetj) -> bool {
             Vector<DIM> pt1 = offseti ? geometricQueries.offsetPointAlongDirection(xi, -ni) : xi;
             Vector<DIM> pt2 = offsetj ? geometricQueries.offsetPointAlongDirection(xj, -nj) : xj;
+
+            if (geometricQueries.robustRayQueries) {
+                // watertight closest-hit query along the segment from pt1 to pt2: any hit
+                // up to pt2 blocks the line of sight (same set-up as hasLineOfSight)
+                Vector<DIM> direction = pt2 - pt1;
+                float dNorm = direction.norm();
+                direction /= dNorm;
+
+                fcpw::Ray<DIM> queryRay(pt1, withoutNegativeZeros<DIM>(direction), dNorm);
+                fcpw::Interaction<DIM> queryInteraction;
+                return reflectingBoundaryAggregate->intersectRobust(queryRay, queryInteraction);
+            }
 
             return !reflectingBoundaryAggregate->hasLineOfSight(pt1, pt2);
         };
