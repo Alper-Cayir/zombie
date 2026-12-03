@@ -464,6 +464,13 @@ WalkCompletionCode WalkOnStars<T, DIM>::walk(const PDE<T, DIM>& pde,
         state.onReflectingBoundary = intersectedReflectingBoundary;
         state.throughput *= computeWalkStepThroughput(pde, walkSettings, greensFn, state);
 
+        // optionally keep a walk location that did not hit the reflecting boundary at least the
+        // departure offset inside it (see WalkSettings::containWalkPoints)
+        if (!intersectedReflectingBoundary && walkSettings.containWalkPoints &&
+            queries.departureOffset >= 0.0f) {
+            state.currentPt = queries.pushInsideReflectingBoundary(state.currentPt, queries.departureOffset);
+        }
+
         // check if the current pt lies outside the domain; for interior problems,
         // this tests for walks that escape due to numerical error
         if (!state.onReflectingBoundary && queries.outsideBoundingDomain(state.currentPt)) {
@@ -647,6 +654,7 @@ void WalkOnStars<T, DIM>::estimateSolution(const PDE<T, DIM>& pde,
             WalkCompletionCode code = walk(pde, walkSettings, distToAbsorbingBoundary,
                                            firstSphereRadius, flipNormalOrientation,
                                            greensFn, samplePt.rng, state, stateQueue);
+            if (code == WalkCompletionCode::ExceededMaxWalkLength) statistics.addCappedWalk();
 
             if (code == WalkCompletionCode::ReachedAbsorbingBoundary ||
                 code == WalkCompletionCode::TerminatedWithRussianRoulette ||
@@ -816,6 +824,7 @@ void WalkOnStars<T, DIM>::estimateSolutionAndGradient(const PDE<T, DIM>& pde,
                 // perform the walk with the dequeued state
                 WalkCompletionCode code = walk(pde, walkSettings, distToAbsorbingBoundary, 0.0f,
                                                false, greensFn, samplePt.rng, state, stateQueue);
+                if (code == WalkCompletionCode::ExceededMaxWalkLength) statistics.addCappedWalk();
 
                 if (code == WalkCompletionCode::ReachedAbsorbingBoundary ||
                     code == WalkCompletionCode::TerminatedWithRussianRoulette ||

@@ -432,7 +432,9 @@ inline void bindNonTemplatedLibraryResources(nb::module_ m)
         .def_rw("r_clamp", &zombie::WalkSettings::rClamp,
                 "Smallest distance at which the Green's function is evaluated for boundary samples in walk on stars (default 1e-4).")
         .def_rw("polar_boundary_sampling", &zombie::WalkSettings::polarBoundarySampling,
-                "Sample the reflecting boundary in walk on stars from an equal mixture of uniform-area and 1/r (polar) sampling around the walk location (default False).");
+                "Sample the reflecting boundary in walk on stars from an equal mixture of uniform-area and 1/r (polar) sampling around the walk location (default False).")
+        .def_rw("contain_walk_points", &zombie::WalkSettings::containWalkPoints,
+                "After each walk-on-stars step that does not hit the reflecting boundary, move the walk location at least the geometric queries' departure offset inside it; acts only with a fixed departure offset (default False).");
 
     nb::module_ utils_m = m.def_submodule("Utils", "Utilities module");
 
@@ -587,6 +589,12 @@ void bindCoreGeometryStructures(nb::module_ m, std::string typeStr)
         .def_ro("has_non_empty_reflecting_boundary", &zombie::GeometricQueries<DIM>::hasNonEmptyReflectingBoundary)
         .def_ro("domain_is_watertight", &zombie::GeometricQueries<DIM>::domainIsWatertight)
         .def_rw("robust_ray_queries", &zombie::GeometricQueries<DIM>::robustRayQueries)
+        .def_rw("departure_offset", &zombie::GeometricQueries<DIM>::departureOffset)
+        .def_rw("visibility_offset", &zombie::GeometricQueries<DIM>::visibilityOffset)
+        .def_rw("contain_offset_points", &zombie::GeometricQueries<DIM>::containOffsetPoints)
+        .def_ro("offset_point_along_direction", &zombie::GeometricQueries<DIM>::offsetPointAlongDirection)
+        .def_ro("offset_point_for_visibility", &zombie::GeometricQueries<DIM>::offsetPointForVisibility)
+        .def_ro("push_inside_reflecting_boundary", &zombie::GeometricQueries<DIM>::pushInsideReflectingBoundary)
         .def_ro("domain_min", &zombie::GeometricQueries<DIM>::domainMin)
         .def_ro("domain_max", &zombie::GeometricQueries<DIM>::domainMax)
         .def_ro("compute_dist_to_absorbing_boundary", &zombie::GeometricQueries<DIM>::computeDistToAbsorbingBoundary)
@@ -1222,7 +1230,9 @@ void bindRandomWalkStructures(nb::module_ m, std::string typeStr)
         .def("get_gradient_estimate_count", &zombie::SampleStatistics<T, DIM>::getGradientEstimateCount,
             "Returns number of gradient estimates.")
         .def("get_mean_walk_length", &zombie::SampleStatistics<T, DIM>::getMeanWalkLength,
-            "Returns mean walk length.");
+            "Returns mean walk length.")
+        .def("get_capped_walk_count", &zombie::SampleStatistics<T, DIM>::getCappedWalkCount,
+            "Returns the number of walks (branches, when walks are split) that ended at the maximum walk length; they are still counted in the estimate.");
 
     nb::class_<zombie::SamplePoint<T, DIM>>(solvers_m, ("SamplePoint" + typeStr).c_str())
         .def(nb::init<const zombie::Vector<DIM>&, const zombie::Vector<DIM>&, zombie::SampleType,

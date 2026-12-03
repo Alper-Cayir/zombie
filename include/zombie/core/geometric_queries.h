@@ -90,8 +90,42 @@ struct GeometricQueries {
     std::function<bool(Vector<DIM>&, Vector<DIM>&, float&, bool)> projectToReflectingBoundary;
     std::function<bool(Vector<DIM>&, Vector<DIM>&, float&, bool)> projectToBoundary; // set automatically
 
-    // offsets a point along a direction
+    // offsets a point along a direction: used where a walk departs from the boundary (the walk
+    // point and the origin of its ray query); the direction is the unit inward normal
     std::function<Vector<DIM>(const Vector<DIM>&, const Vector<DIM>&)> offsetPointAlongDirection; // set automatically
+
+    // offsets a point along a direction for the line-of-sight test (both end points)
+    std::function<Vector<DIM>(const Vector<DIM>&, const Vector<DIM>&)> offsetPointForVisibility; // set automatically
+
+    // offset lengths: a negative value (the default) keeps the default rule of
+    // offsetPointAlongDirectionImpl (a fixed length near the origin and a fixed number of float
+    // steps per coordinate further out); a value >= 0 moves the point by exactly that distance
+    // along the given direction; departureOffset drives offsetPointAlongDirection and
+    // visibilityOffset drives offsetPointForVisibility; both are read at query time
+    float departureOffset;
+    float visibilityOffset;
+
+    // when true, and only for an offset >= 0, a point offset from the reflecting boundary is
+    // checked against the nearest reflecting boundary face within the offset length: if it lies
+    // less than that depth on the inner side of the face's plane (by more than two float steps at
+    // the point's largest coordinate, which absorbs rounding) or on its outer side, it is
+    // moved along the face's inward normal (opposite to the face normal, the same convention as
+    // the offset direction -normal used by the walks) to that depth, up to 3 times (one face per
+    // pass, for points near edges and corners where a step along one face's normal leaves the
+    // point on or across a neighbouring face); the line-of-sight test applies the same check, with the
+    // visibility offset as depth, to an end point that is not offset (a walk point that is not
+    // flagged as on the boundary but lies on or near it); the face normal decides the side, which
+    // is exact when the nearest point lies inside a face, and also at edges and vertices where
+    // the faces meet at 90 degrees or more on the inner side; it assumes a single-sided problem
+    // whose face normals point out of the domain (normal flips for solveDoubleSided are not taken
+    // into account); offsetPointAlongDirection is also used for ray origins on the absorbing
+    // boundary and by the reverse walk, where the check likewise uses the reflecting faces; false
+    // (the default) keeps the original behaviour; read at query time
+    bool containOffsetPoints;
+
+    // moves a point to at least the given depth inside the reflecting boundary as described for
+    // containOffsetPoints; returns the point unchanged when no geometry backend provides it
+    std::function<Vector<DIM>(const Vector<DIM>&, float)> pushInsideReflectingBoundary;
 
     // intersects a ray with the boundary
     std::function<bool(const Vector<DIM>&, const Vector<DIM>&, const Vector<DIM>&,
@@ -151,7 +185,10 @@ hasNonEmptyReflectingBoundary(false),
 domainIsWatertight(true),
 domainMin(Vector<DIM>::Constant(std::numeric_limits<float>::lowest())),
 domainMax(Vector<DIM>::Constant(std::numeric_limits<float>::max())),
-robustRayQueries(false)
+robustRayQueries(false),
+departureOffset(-1.0f),
+visibilityOffset(-1.0f),
+containOffsetPoints(false)
 {
     populate();
 }
@@ -165,7 +202,10 @@ hasNonEmptyReflectingBoundary(false),
 domainIsWatertight(domainIsWatertight_),
 domainMin(domainMin_),
 domainMax(domainMax_),
-robustRayQueries(false)
+robustRayQueries(false),
+departureOffset(-1.0f),
+visibilityOffset(-1.0f),
+containOffsetPoints(false)
 {
     populate();
 }
@@ -287,8 +327,20 @@ void GeometricQueries<DIM>::populate()
         if (!didProject) distance = 0.0f;
         return didProject;
     };
-    offsetPointAlongDirection = [](const Vector<DIM>& x, const Vector<DIM>& dir) -> Vector<DIM> {
-        return offsetPointAlongDirectionImpl<DIM>(x, dir);
+    offsetPointAlongDirection = [this](const Vector<DIM>& x, const Vector<DIM>& dir) -> Vector<DIM> {
+        if (this->departureOffset < 0.0f) return offsetPointAlongDirectionImpl<DIM>(x, dir);
+
+        Vector<DIM> y = x + this->departureOffset*dir;
+        return this->containOffsetPoints ? this->pushInsideReflectingBoundary(y, this->departureOffset) : y;
+    };
+    offsetPointForVisibility = [this](const Vector<DIM>& x, const Vector<DIM>& dir) -> Vector<DIM> {
+        if (this->visibilityOffset < 0.0f) return offsetPointAlongDirectionImpl<DIM>(x, dir);
+
+        Vector<DIM> y = x + this->visibilityOffset*dir;
+        return this->containOffsetPoints ? this->pushInsideReflectingBoundary(y, this->visibilityOffset) : y;
+    };
+    pushInsideReflectingBoundary = [](const Vector<DIM>& x, float depth) -> Vector<DIM> {
+        return x;
     };
     intersectAbsorbingBoundary = [](const Vector<DIM>& origin, const Vector<DIM>& normal,
                                     const Vector<DIM>& dir, float tMax, bool onAbsorbingBoundary,

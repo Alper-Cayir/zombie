@@ -1179,6 +1179,52 @@ void populateGeometricQueriesForDirichletBoundary(FcpwDirichletBoundaryHandler<D
     }
 }
 
+// moves x to at least the given depth inside the reflecting boundary (see
+// GeometricQueries::containOffsetPoints): up to 3 passes; each finds the nearest face within
+// depth + 2u of the point and, if the point lies less than depth - 2u on the inner side of that
+// face's plane (or on its outer side), moves it along the face's inward normal to depth + u;
+// u is the float spacing at the point's largest coordinate, so rounding the moved point keeps it
+// at least depth deep, and a point already deep enough (to within 2u) is left unchanged. With a
+// polygon soup (triangles), the face's plane is computed in double precision from its vertices;
+// without one, from the closest point and normal of the closest-point query.
+template <size_t DIM, typename ReflectingBoundaryAggregateType>
+Vector<DIM> pushInsideReflectingBoundaryImpl(const ReflectingBoundaryAggregateType *reflectingBoundaryAggregate,
+                                             const fcpw::PolygonSoup<DIM> *soup,
+                                             const Vector<DIM>& x, float depth)
+{
+    using VectorD = Eigen::Matrix<double, DIM, 1>;
+    Vector<DIM> y = x;
+    for (int pass = 0; pass < 3; pass++) {
+        float m = y.cwiseAbs().maxCoeff();
+        float u = std::nextafter(m, std::numeric_limits<float>::max()) - m;
+        float r = depth + 2.0f*u;
+        fcpw::BoundingSphere<DIM> sphere(y, r*r);
+        fcpw::Interaction<DIM> interaction;
+        if (!reflectingBoundaryAggregate->findClosestPoint(sphere, interaction, true)) break;
+
+        VectorD planePt = interaction.p.template cast<double>();
+        VectorD n = interaction.n.template cast<double>();
+        if constexpr (DIM == 3) {
+            if (soup) {
+                int t = interaction.primitiveIndex;
+                VectorD pa = soup->positions[soup->indices[3*t + 0]].template cast<double>();
+                VectorD pb = soup->positions[soup->indices[3*t + 1]].template cast<double>();
+                VectorD pc = soup->positions[soup->indices[3*t + 2]].template cast<double>();
+                planePt = pa;
+                n = (pb - pa).cross(pc - pa).normalized(); // as in fcpw::Triangle::normal
+            }
+        }
+
+        VectorD yd = y.template cast<double>();
+        double signedPlaneDist = (yd - planePt).dot(n);
+        if (signedPlaneDist <= -(double(depth) - 2.0*double(u))) break;
+
+        y = (yd - (signedPlaneDist + double(depth) + double(u))*n).template cast<float>();
+    }
+
+    return y;
+}
+
 template <size_t DIM, typename ReflectingBoundaryAggregateType>
 void populateGeometricQueriesForReflectingBoundary(const ReflectingBoundaryAggregateType *reflectingBoundaryAggregate,
                                                    std::function<float(float)> branchTraversalWeight,
@@ -1265,8 +1311,16 @@ void populateGeometricQueriesForReflectingBoundary(const ReflectingBoundaryAggre
                                                             const Vector<DIM>& xi, const Vector<DIM>& xj,
                                                             const Vector<DIM>& ni, const Vector<DIM>& nj,
                                                             bool offseti, bool offsetj) -> bool {
-            Vector<DIM> pt1 = offseti ? geometricQueries.offsetPointAlongDirection(xi, -ni) : xi;
-            Vector<DIM> pt2 = offsetj ? geometricQueries.offsetPointAlongDirection(xj, -nj) : xj;
+            // an end point that is not offset gets the containment check too (with the visibility
+            // offset as depth) when it is enabled: a point lying on a face would otherwise see
+            // the segment blocked by that face
+            bool containEndPoints = geometricQueries.containOffsetPoints &&
+                                    geometricQueries.visibilityOffset >= 0.0f;
+            float depth = geometricQueries.visibilityOffset;
+            Vector<DIM> pt1 = offseti ? geometricQueries.offsetPointForVisibility(xi, -ni) :
+                              (containEndPoints ? geometricQueries.pushInsideReflectingBoundary(xi, depth) : xi);
+            Vector<DIM> pt2 = offsetj ? geometricQueries.offsetPointForVisibility(xj, -nj) :
+                              (containEndPoints ? geometricQueries.pushInsideReflectingBoundary(xj, depth) : xj);
 
             if (geometricQueries.robustRayQueries) {
                 // watertight closest-hit query along the segment from pt1 to pt2: any hit
@@ -1281,6 +1335,11 @@ void populateGeometricQueriesForReflectingBoundary(const ReflectingBoundaryAggre
             }
 
             return !reflectingBoundaryAggregate->hasLineOfSight(pt1, pt2);
+        };
+        geometricQueries.pushInsideReflectingBoundary = [reflectingBoundaryAggregate](
+                                                        const Vector<DIM>& x, float depth) -> Vector<DIM> {
+            return pushInsideReflectingBoundaryImpl<DIM, ReflectingBoundaryAggregateType>(
+                reflectingBoundaryAggregate, nullptr, x, depth);
         };
         geometricQueries.sampleReflectingBoundary = [reflectingBoundaryAggregate, branchTraversalWeight](
                                                     const Vector<DIM>& x, float radius, const Vector<DIM>& randNums,
@@ -1480,6 +1539,23 @@ void populateStarRadiusQueryForRobinBoundary(const RobinBoundaryAggregateType *r
     }
 }
 
+// replaces pushInsideReflectingBoundary with the version that takes each face's plane from the
+// triangle's vertices in double precision (the soup's vertex indices are stored per triangle in
+// the order the triangles were given, as used by populatePolarSamplerForReflectingBoundary)
+template <typename RobinBoundaryAggregateType>
+void populatePushInsideQueryForRobinTriangles(const RobinBoundaryAggregateType *reflectingBoundaryAggregate,
+                                              const fcpw::PolygonSoup<3> *soup,
+                                              GeometricQueries<3>& geometricQueries)
+{
+    if (!reflectingBoundaryAggregate) return;
+
+    geometricQueries.pushInsideReflectingBoundary = [reflectingBoundaryAggregate, soup](
+                                                    const Vector3& x, float depth) -> Vector3 {
+        return pushInsideReflectingBoundaryImpl<3, RobinBoundaryAggregateType>(
+            reflectingBoundaryAggregate, soup, x, depth);
+    };
+}
+
 template <size_t DIM>
 void populateGeometricQueriesForNeumannBoundary(FcpwNeumannBoundaryHandler<DIM>& neumannBoundaryHandler,
                                                 std::function<float(float)> branchTraversalWeight,
@@ -1555,6 +1631,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, geometricQueries);
         populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
             reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
+        populatePushInsideQueryForRobinTriangles<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, geometricQueries);
 
 #ifdef FCPW_USE_ENOKI
     } else if (robinBoundaryHandler.mbvh) {
@@ -1569,6 +1647,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, geometricQueries);
         populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
             reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
+        populatePushInsideQueryForRobinTriangles<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, geometricQueries);
 #endif
     } else if (robinBoundaryHandler.bvh) {
         using RobinAggregateType = ReflectanceBvh<3, ReflectanceBvhNode<3>,
@@ -1581,6 +1661,8 @@ inline void populateGeometricQueriesForRobinBoundary<3>(FcpwRobinBoundaryHandler
             reflectingBoundaryAggregate, geometricQueries);
         populatePolarSamplerForReflectingBoundary<RobinAggregateType>(
             reflectingBoundaryAggregate, &robinBoundaryHandler.soup, branchTraversalWeight, geometricQueries);
+        populatePushInsideQueryForRobinTriangles<RobinAggregateType>(
+            reflectingBoundaryAggregate, &robinBoundaryHandler.soup, geometricQueries);
     }
 }
 

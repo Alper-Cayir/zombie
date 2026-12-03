@@ -39,7 +39,8 @@ struct WalkSettings {
                  ignoreSourceContribution(false),
                  printLogs(false),
                  rClamp(1e-4f),
-                 polarBoundarySampling(false) {}
+                 polarBoundarySampling(false),
+                 containWalkPoints(false) {}
     WalkSettings(float epsilonShellForAbsorbingBoundary_,
                  float epsilonShellForReflectingBoundary_,
                  float silhouettePrecision_,
@@ -73,7 +74,8 @@ struct WalkSettings {
                  ignoreSourceContribution(ignoreSourceContribution_),
                  printLogs(printLogs_),
                  rClamp(1e-4f),
-                 polarBoundarySampling(false) {}
+                 polarBoundarySampling(false),
+                 containWalkPoints(false) {}
 
     // members
     float epsilonShellForAbsorbingBoundary;
@@ -107,6 +109,16 @@ struct WalkSettings {
     // when the geometric queries do not provide it (currently provided for 3D FCPW
     // Robin boundaries)
     bool polarBoundarySampling;
+    // when true, and only when the geometric queries use a fixed departure offset
+    // (GeometricQueries::departureOffset >= 0), walk on stars moves the walk location after
+    // each step that does not hit the reflecting boundary with the queries'
+    // pushInsideReflectingBoundary, using the departure offset as depth: a location closer
+    // than that to a reflecting face, or on its outer side (e.g. where the end point of a step
+    // that just reaches a face is rounded onto or past it), is moved that deep inside; uses no
+    // random numbers; same single-sided assumption as GeometricQueries::containOffsetPoints;
+    // applied in walk on stars only (not in the reverse walk); false (the default) keeps the
+    // original walk
+    bool containWalkPoints;
 };
 
 template <typename T, size_t DIM>
@@ -254,6 +266,7 @@ public:
         nGradientEstimates = 0;
         totalWalkLength = 0;
         totalSplits = 0;
+        nCappedWalks = 0;
     }
 
     // adds solution estimate to running sum
@@ -299,6 +312,12 @@ public:
 		totalSplits += nSplits;
 	}
 
+    // counts a walk (a branch, when walks are split) that ended because it reached the maximum
+    // walk length; such walks are still counted in the estimate, with their terminal contribution
+    void addCappedWalk() {
+        nCappedWalks += 1;
+    }
+
     // merges two statistics
     void merge(const SampleStatistics<T, DIM>& other) {
         if (other.nSolutionEstimates > 0) {
@@ -342,6 +361,7 @@ public:
         totalDerivativeContribution = totalDerivativeContribution + other.totalDerivativeContribution;
         totalWalkLength += other.totalWalkLength;
         totalSplits += other.totalSplits;
+        nCappedWalks += other.nCappedWalks;
     }
 
     // returns estimated solution
@@ -411,6 +431,12 @@ public:
 		return (float)totalSplits/N;
 	}
 
+    // returns the number of walks (branches, when walks are split) that ended because they
+    // reached the maximum walk length
+    int getCappedWalkCount() const {
+        return nCappedWalks;
+    }
+
 protected:
     // updates statistics
     void update(const T& estimate, T& mean, T& M2, int N) {
@@ -427,6 +453,7 @@ protected:
     T totalDerivativeContribution;
     int nSolutionEstimates, nGradientEstimates;
     int totalWalkLength, totalSplits;
+    int nCappedWalks;
 };
 
 } // zombie
