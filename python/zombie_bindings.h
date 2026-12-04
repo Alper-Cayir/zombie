@@ -400,6 +400,16 @@ inline void bindNonTemplatedLibraryResources(nb::module_ m)
         .value("ExceededMaxWalkLength", zombie::WalkCompletionCode::ExceededMaxWalkLength)
         .value("EscapedDomain", zombie::WalkCompletionCode::EscapedDomain);
 
+    nb::class_<zombie::StopFlag>(solvers_m, "StopFlag",
+        "Flag that asks a running walk-on-stars solve to stop before its next walk; attach it with WalkSettings.stop_flag. request_stop() may be called from any thread during a solve (solve releases the GIL); call reset() only while no solve is using the flag.")
+        .def(nb::init<>())
+        .def("request_stop", &zombie::StopFlag::requestStop,
+            "Asks every solve using this flag to stop before its next walk.")
+        .def("reset", &zombie::StopFlag::reset,
+            "Clears the stop request.")
+        .def("is_stop_requested", &zombie::StopFlag::isStopRequested,
+            "Returns True once a stop has been requested (and not reset since).");
+
     nb::class_<zombie::WalkSettings>(solvers_m, "WalkSettings")
         .def(nb::init<float, float, int, bool>(),
             "epsilon_shell_for_absorbing_boundary"_a, "epsilon_shell_for_reflecting_boundary"_a,
@@ -434,7 +444,9 @@ inline void bindNonTemplatedLibraryResources(nb::module_ m)
         .def_rw("polar_boundary_sampling", &zombie::WalkSettings::polarBoundarySampling,
                 "Sample the reflecting boundary in walk on stars from an equal mixture of uniform-area and 1/r (polar) sampling around the walk location (default False).")
         .def_rw("contain_walk_points", &zombie::WalkSettings::containWalkPoints,
-                "After each walk-on-stars step that does not hit the reflecting boundary, move the walk location at least the geometric queries' departure offset inside it; acts only with a fixed departure offset (default False).");
+                "After each walk-on-stars step that does not hit the reflecting boundary, move the walk location at least the geometric queries' departure offset inside it; acts only with a fixed departure offset (default False).")
+        .def_rw("stop_flag", &zombie::WalkSettings::stopFlag, nb::for_setter(nb::arg("value").none()),
+                "Optional StopFlag checked by walk on stars before each walk (default None); None or a flag never set leaves every walk unchanged. Do not reassign it while a solve is using these settings.");
 
     nb::module_ utils_m = m.def_submodule("Utils", "Utilities module");
 
@@ -1232,7 +1244,9 @@ void bindRandomWalkStructures(nb::module_ m, std::string typeStr)
         .def("get_mean_walk_length", &zombie::SampleStatistics<T, DIM>::getMeanWalkLength,
             "Returns mean walk length.")
         .def("get_capped_walk_count", &zombie::SampleStatistics<T, DIM>::getCappedWalkCount,
-            "Returns the number of walks (branches, when walks are split) that ended at the maximum walk length; they are still counted in the estimate.");
+            "Returns the number of walks (branches, when walks are split) that ended at the maximum walk length; they are still counted in the estimate.")
+        .def("was_stopped", &zombie::SampleStatistics<T, DIM>::wasStopped,
+            "Returns True if a stop request (WalkSettings.stop_flag) ended any solve into these statistics, since the last reset, before all of its requested walks were run.");
 
     nb::class_<zombie::SamplePoint<T, DIM>>(solvers_m, ("SamplePoint" + typeStr).c_str())
         .def(nb::init<const zombie::Vector<DIM>&, const zombie::Vector<DIM>&, zombie::SampleType,

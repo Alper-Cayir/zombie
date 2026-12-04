@@ -11,10 +11,42 @@
 #include <zombie/core/pde.h>
 #include <zombie/core/geometric_queries.h>
 #include <zombie/core/distributions.h>
+#include <atomic>
+#include <memory>
 
 #define ZOMBIE_RADIUS_SHRINK_PERCENTAGE 0.99f
 
 namespace zombie {
+
+// A flag that asks a running solve to stop early. Attach it to WalkSettings::stopFlag
+// before the solve; requestStop() may then be called from any thread at any time. Walk
+// on stars checks the flag before each walk (a walk already running, including all of
+// its split branches, is completed), so after a request each point stops within one
+// walk; the statistics of every point that skipped requested walks are marked with
+// SampleStatistics::wasStopped(). Solvers built on walk on stars that keep their own
+// results (e.g. boundary value caching) stop with it too, but do not pass the mark on, so
+// their results after a stop must be discarded by the caller (check isStopRequested()).
+// reset() clears the request; call it only while no
+// solve is using the flag (a reset during a solve lets the remaining walks run, while
+// points that already stopped stay short and marked).
+class StopFlag {
+public:
+    StopFlag(): stopRequested(false) {}
+    StopFlag(const StopFlag&) = delete;
+    StopFlag& operator=(const StopFlag&) = delete;
+
+    // asks every solve using this flag to stop before its next walk
+    void requestStop() { stopRequested.store(true); }
+
+    // clears the request
+    void reset() { stopRequested.store(false); }
+
+    // returns true once a stop has been requested (and not reset since)
+    bool isStopRequested() const { return stopRequested.load(); }
+
+private:
+    std::atomic<bool> stopRequested;
+};
 
 struct WalkSettings {
     // constructors
@@ -40,7 +72,8 @@ struct WalkSettings {
                  printLogs(false),
                  rClamp(1e-4f),
                  polarBoundarySampling(false),
-                 containWalkPoints(false) {}
+                 containWalkPoints(false),
+                 stopFlag(nullptr) {}
     WalkSettings(float epsilonShellForAbsorbingBoundary_,
                  float epsilonShellForReflectingBoundary_,
                  float silhouettePrecision_,
@@ -75,7 +108,8 @@ struct WalkSettings {
                  printLogs(printLogs_),
                  rClamp(1e-4f),
                  polarBoundarySampling(false),
-                 containWalkPoints(false) {}
+                 containWalkPoints(false),
+                 stopFlag(nullptr) {}
 
     // members
     float epsilonShellForAbsorbingBoundary;
@@ -119,6 +153,12 @@ struct WalkSettings {
     // applied in walk on stars only (not in the reverse walk); false (the default) keeps the
     // original walk
     bool containWalkPoints;
+    // optional stop flag (see StopFlag), checked by walk on stars before each walk;
+    // nullptr (the default) or a flag that is never set leaves every walk unchanged;
+    // not checked by walk on spheres or the reverse walk on stars; boundary value caching
+    // stops with it (through walk on stars) but does not report the stop; the pointer itself
+    // must not be reassigned while a solve is using these settings
+    std::shared_ptr<StopFlag> stopFlag;
 };
 
 template <typename T, size_t DIM>
@@ -267,6 +307,7 @@ public:
         totalWalkLength = 0;
         totalSplits = 0;
         nCappedWalks = 0;
+        stopped = false;
     }
 
     // adds solution estimate to running sum
@@ -318,6 +359,12 @@ public:
         nCappedWalks += 1;
     }
 
+    // marks these statistics as stopped: a stop request (WalkSettings::stopFlag) ended a
+    // solve before all of its requested walks were run
+    void markStopped() {
+        stopped = true;
+    }
+
     // merges two statistics
     void merge(const SampleStatistics<T, DIM>& other) {
         if (other.nSolutionEstimates > 0) {
@@ -362,6 +409,7 @@ public:
         totalWalkLength += other.totalWalkLength;
         totalSplits += other.totalSplits;
         nCappedWalks += other.nCappedWalks;
+        stopped = stopped || other.stopped;
     }
 
     // returns estimated solution
@@ -437,6 +485,13 @@ public:
         return nCappedWalks;
     }
 
+    // returns true if a stop request ended any solve into these statistics (since the
+    // last reset) before all of its requested walks were run; the estimate then rests on
+    // fewer walks than requested
+    bool wasStopped() const {
+        return stopped;
+    }
+
 protected:
     // updates statistics
     void update(const T& estimate, T& mean, T& M2, int N) {
@@ -454,6 +509,7 @@ protected:
     int nSolutionEstimates, nGradientEstimates;
     int totalWalkLength, totalSplits;
     int nCappedWalks;
+    bool stopped;
 };
 
 } // zombie

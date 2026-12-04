@@ -615,8 +615,16 @@ void WalkOnStars<T, DIM>::estimateSolution(const PDE<T, DIM>& pde,
     }
 
     // perform random walks
+    const StopFlag *stopFlag = walkSettings.stopFlag.get();
     std::queue<WalkState<T, DIM>> stateQueue;
     for (int w = 0; w < nWalks; w++) {
+        // stop before this walk if a stop has been requested; no random numbers are used
+        // by the check, so walks are unchanged while the flag is absent or not set
+        if (stopFlag != nullptr && stopFlag->isStopRequested()) {
+            statistics.markStopped();
+            break;
+        }
+
         // initialize the walk state
         WalkState<T, DIM> state(samplePt.pt, currentNormal, prevDirection, prevDistance, 1.0f,
                                 0, samplePt.type == SampleType::OnReflectingBoundary);
@@ -704,8 +712,15 @@ void WalkOnStars<T, DIM>::estimateSolutionAndGradient(const PDE<T, DIM>& pde,
     generateStratifiedSamples<DIM - 1>(stratifiedSamples, 2*nWalks, samplePt.rng);
 
     // perform random walks
+    const StopFlag *stopFlag = walkSettings.stopFlag.get();
     std::queue<WalkState<T, DIM>> stateQueue;
     for (int w = 0; w < nWalks; w++) {
+        // stop before this walk (or antithetic pair of walks) if a stop has been requested
+        if (stopFlag != nullptr && stopFlag->isStopRequested()) {
+            statistics.markStopped();
+            break;
+        }
+
         // initialize temporary variables for antithetic sampling
         float sourceRadius, sourcePdf, boundaryPdf;
         Vector<DIM> sourcePt, boundaryPt;
