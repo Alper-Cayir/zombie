@@ -445,6 +445,8 @@ inline void bindNonTemplatedLibraryResources(nb::module_ m)
                 "Sample the reflecting boundary in walk on stars from an equal mixture of uniform-area and 1/r (polar) sampling around the walk location (default False).")
         .def_rw("contain_walk_points", &zombie::WalkSettings::containWalkPoints,
                 "After each walk-on-stars step that does not hit the reflecting boundary, move the walk location at least the geometric queries' departure offset inside it; acts only with a fixed departure offset (default False).")
+        .def_rw("robin_on_face_step_correction", &zombie::WalkSettings::robinOnFaceStepCorrection,
+                "Change the walk-on-stars step taken from a location on a Robin boundary (nonzero coefficient) whose ray does not hit the boundary: add w*s*h(x) and scale the throughput by w = 1/(1 + kappa(x)*s), s the depth moved, in place of that step's boundary sample (no w*s*h(x) term with ignore_reflecting_boundary_contribution); single-sided problems without absorption and with nonnegative Robin coefficients (PDE.are_robin_coeffs_nonnegative) only; also acts in solution-and-gradient estimation, where it has been tested for accuracy in solution estimates only (default False).")
         .def_rw("stop_flag", &zombie::WalkSettings::stopFlag, nb::for_setter(nb::arg("value").none()),
                 "Optional StopFlag checked by walk on stars before each walk (default None); None or a flag never set leaves every walk unchanged. Do not reassign it while a solve is using these settings.");
 
@@ -1245,6 +1247,10 @@ void bindRandomWalkStructures(nb::module_ m, std::string typeStr)
             "Returns mean walk length.")
         .def("get_capped_walk_count", &zombie::SampleStatistics<T, DIM>::getCappedWalkCount,
             "Returns the number of walks (branches, when walks are split) that ended at the maximum walk length; they are still counted in the estimate.")
+        .def("get_robin_on_face_step_count", &zombie::SampleStatistics<T, DIM>::getRobinOnFaceStepCount,
+            "Returns the number of steps from a Robin boundary location taken with WalkSettings.robin_on_face_step_correction (0 when it is off).")
+        .def("get_robin_on_face_fallback_count", &zombie::SampleStatistics<T, DIM>::getRobinOnFaceFallbackCount,
+            "Returns the number of those steps that kept the original terms because their ray hit the reflecting boundary.")
         .def("was_stopped", &zombie::SampleStatistics<T, DIM>::wasStopped,
             "Returns True if a stop request (WalkSettings.stop_flag) ended any solve into these statistics, since the last reset, before all of its requested walks were run.");
 

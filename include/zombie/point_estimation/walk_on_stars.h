@@ -411,6 +411,16 @@ WalkCompletionCode WalkOnStars<T, DIM>::walk(const PDE<T, DIM>& pde,
             }
         }
 
+        // a step from a Robin boundary location: with robinOnFaceStepCorrection, it is
+        // corrected below unless its ray hits the reflecting boundary (see WalkSettings)
+        bool robinOnFaceStep = walkSettings.robinOnFaceStepCorrection &&
+                               !walkSettings.solveDoubleSided && pde.absorptionCoeff == 0.0f &&
+                               pde.areRobinCoeffsNonnegative &&
+                               state.onReflectingBoundary &&
+                               walkSettings.stepsBeforeUsingMaximalSpheres > state.walkLength &&
+                               starRadius == walkSettings.epsilonShellForReflectingBoundary &&
+                               pde.hasNonZeroRobinCoeff(state.currentPt);
+
         // update the ball center and radius
         greensFn->updateBall(state.currentPt, starRadius);
 
@@ -448,9 +458,21 @@ WalkCompletionCode WalkOnStars<T, DIM>::walk(const PDE<T, DIM>& pde,
             intersectionPt.dist = starRadius;
         }
 
+        // a corrected step replaces the boundary sample of the step (see WalkSettings)
+        bool correctRobinOnFaceStep = robinOnFaceStep && !intersectedReflectingBoundary;
+        Vector<DIM> robinPt = state.currentPt;
+        Vector<DIM> robinNormal = state.currentNormal;
+        float throughputBeforeStep = state.throughput;
+        if (robinOnFaceStep) {
+            state.robinOnFaceSteps++;
+            if (!correctRobinOnFaceStep) state.robinOnFaceFallbacks++;
+        }
+
         // compute the contribution from the reflecting boundary
-        computeReflectingBoundaryContribution(pde, walkSettings, greensFn, starRadius,
-                                              flipNormalOrientation, rng, state);
+        if (!correctRobinOnFaceStep) {
+            computeReflectingBoundaryContribution(pde, walkSettings, greensFn, starRadius,
+                                                  flipNormalOrientation, rng, state);
+        }
 
         // compute the source contribution
         computeSourceContribution(pde, walkSettings, greensFn, direction,
@@ -469,6 +491,26 @@ WalkCompletionCode WalkOnStars<T, DIM>::walk(const PDE<T, DIM>& pde,
         if (!intersectedReflectingBoundary && walkSettings.containWalkPoints &&
             queries.departureOffset >= 0.0f) {
             state.currentPt = queries.pushInsideReflectingBoundary(state.currentPt, queries.departureOffset);
+        }
+
+        // corrected step from a Robin boundary location x with normal n: with s the depth moved
+        // below the boundary, u(x) = w (u(y) + s h(x)), w = 1/(1 + kappa(x) s) (see WalkSettings);
+        // the Poisson kernel factor of the step is 1 here (no absorption); the s h(x) term is a
+        // reflecting boundary contribution, so it is left out with ignoreReflectingBoundaryContribution
+        // (as the boundary sample it replaces would be), while the factor w still applies
+        if (correctRobinOnFaceStep) {
+            double s = 0.0;
+            for (int i = 0; i < DIM; i++) {
+                s += (double(robinPt[i]) - double(state.currentPt[i]))*double(robinNormal[i]);
+            }
+            s = std::max(s, 0.0);
+            float robinCoeff = pde.robinCoeff(robinPt, robinNormal, false);
+            float w = float(1.0/(1.0 + double(robinCoeff)*s));
+            if (!walkSettings.ignoreReflectingBoundaryContribution) {
+                T h = pde.robin(robinPt, robinNormal, false);
+                state.totalReflectingBoundaryContribution += throughputBeforeStep*w*float(s)*h;
+            }
+            state.throughput *= w;
         }
 
         // check if the current pt lies outside the domain; for interior problems,
@@ -663,6 +705,7 @@ void WalkOnStars<T, DIM>::estimateSolution(const PDE<T, DIM>& pde,
                                            firstSphereRadius, flipNormalOrientation,
                                            greensFn, samplePt.rng, state, stateQueue);
             if (code == WalkCompletionCode::ExceededMaxWalkLength) statistics.addCappedWalk();
+            statistics.addRobinOnFaceSteps(state.robinOnFaceSteps, state.robinOnFaceFallbacks);
 
             if (code == WalkCompletionCode::ReachedAbsorbingBoundary ||
                 code == WalkCompletionCode::TerminatedWithRussianRoulette ||
@@ -840,6 +883,7 @@ void WalkOnStars<T, DIM>::estimateSolutionAndGradient(const PDE<T, DIM>& pde,
                 WalkCompletionCode code = walk(pde, walkSettings, distToAbsorbingBoundary, 0.0f,
                                                false, greensFn, samplePt.rng, state, stateQueue);
                 if (code == WalkCompletionCode::ExceededMaxWalkLength) statistics.addCappedWalk();
+                statistics.addRobinOnFaceSteps(state.robinOnFaceSteps, state.robinOnFaceFallbacks);
 
                 if (code == WalkCompletionCode::ReachedAbsorbingBoundary ||
                     code == WalkCompletionCode::TerminatedWithRussianRoulette ||

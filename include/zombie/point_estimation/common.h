@@ -73,6 +73,7 @@ struct WalkSettings {
                  rClamp(1e-4f),
                  polarBoundarySampling(false),
                  containWalkPoints(false),
+                 robinOnFaceStepCorrection(false),
                  stopFlag(nullptr) {}
     WalkSettings(float epsilonShellForAbsorbingBoundary_,
                  float epsilonShellForReflectingBoundary_,
@@ -109,6 +110,7 @@ struct WalkSettings {
                  rClamp(1e-4f),
                  polarBoundarySampling(false),
                  containWalkPoints(false),
+                 robinOnFaceStepCorrection(false),
                  stopFlag(nullptr) {}
 
     // members
@@ -153,6 +155,29 @@ struct WalkSettings {
     // applied in walk on stars only (not in the reverse walk); false (the default) keeps the
     // original walk
     bool containWalkPoints;
+    // when true, walk on stars changes the step it takes from a location on a reflecting
+    // boundary with a nonzero Robin coefficient (the step of radius
+    // epsilonShellForReflectingBoundary), whenever the ray of that step does not hit the
+    // reflecting boundary: with x the location on the boundary, n its normal, y the location the
+    // step ends at (after any containment, see containWalkPoints) and s = (x - y).n >= 0 the
+    // depth moved, the step uses
+    //     u(x) = w (u(y) + s h(x)),   w = 1/(1 + kappa(x) s),
+    // i.e. it adds throughput*w*s*h(x) and multiplies the throughput by w, in place of the
+    // boundary sample of that step; this follows from the Robin condition du/dn + kappa u = h
+    // and is exact when u varies linearly with depth near x, so the remaining error is second
+    // order in s; without it the step leaves out the -kappa u part of the Robin term on the
+    // part of the boundary inside its ball (its first-order error grows with kappa*epsilon*u)
+    // and does not account for the offset depth; a step whose ray hits the reflecting boundary
+    // (e.g. near an edge) keeps the original terms; uses no random numbers beyond the
+    // original step (it draws none for the boundary sample it replaces); single-sided problems
+    // without absorption and with nonnegative Robin coefficients only (solveDoubleSided false,
+    // PDE absorption coefficient 0, PDE::areRobinCoeffsNonnegative true), otherwise ignored;
+    // with ignoreReflectingBoundaryContribution the step adds no s*h(x) term but still scales
+    // the throughput by w; applied in walk on stars only (not in the reverse walk), in both the
+    // solution and the solution-and-gradient estimation loops (it has been tested for accuracy
+    // in solution estimates only); the steps changed and those that kept the original terms
+    // are counted in SampleStatistics; false (the default) keeps the original walk
+    bool robinOnFaceStepCorrection;
     // optional stop flag (see StopFlag), checked by walk on stars before each walk;
     // nullptr (the default) or a flag that is never set leaves every walk unchanged;
     // not checked by walk on spheres or the reverse walk on stars; boundary value caching
@@ -170,7 +195,8 @@ struct WalkState {
                  currentNormal(Vector<DIM>::Zero()),
                  prevDirection(Vector<DIM>::Zero()),
                  prevDistance(0.0f), throughput(1.0f),
-                 walkLength(0), onReflectingBoundary(false) {}
+                 walkLength(0), onReflectingBoundary(false),
+                 robinOnFaceSteps(0), robinOnFaceFallbacks(0) {}
     WalkState(const Vector<DIM>& currentPt_,
               const Vector<DIM>& currentNormal_,
               const Vector<DIM>& prevDirection_,
@@ -186,7 +212,8 @@ struct WalkState {
               prevDistance(prevDistance_),
               throughput(throughput_),
               walkLength(walkLength_),
-              onReflectingBoundary(onReflectingBoundary_) {}
+              onReflectingBoundary(onReflectingBoundary_),
+              robinOnFaceSteps(0), robinOnFaceFallbacks(0) {}
 
     // members
     T totalReflectingBoundaryContribution;
@@ -198,6 +225,10 @@ struct WalkState {
     float throughput;
     int walkLength;
     bool onReflectingBoundary;
+    // steps from a Robin boundary location taken with WalkSettings::robinOnFaceStepCorrection,
+    // and those among them that kept the original terms because their ray hit the boundary
+    int robinOnFaceSteps;
+    int robinOnFaceFallbacks;
 };
 
 enum class WalkCompletionCode {
@@ -307,6 +338,8 @@ public:
         totalWalkLength = 0;
         totalSplits = 0;
         nCappedWalks = 0;
+        nRobinOnFaceSteps = 0;
+        nRobinOnFaceFallbacks = 0;
         stopped = false;
     }
 
@@ -359,6 +392,13 @@ public:
         nCappedWalks += 1;
     }
 
+    // adds the counts of a walk's (branch's) steps taken with
+    // WalkSettings::robinOnFaceStepCorrection, and of those that kept the original terms
+    void addRobinOnFaceSteps(int nSteps, int nFallbacks) {
+        nRobinOnFaceSteps += nSteps;
+        nRobinOnFaceFallbacks += nFallbacks;
+    }
+
     // marks these statistics as stopped: a stop request (WalkSettings::stopFlag) ended a
     // solve before all of its requested walks were run
     void markStopped() {
@@ -409,6 +449,8 @@ public:
         totalWalkLength += other.totalWalkLength;
         totalSplits += other.totalSplits;
         nCappedWalks += other.nCappedWalks;
+        nRobinOnFaceSteps += other.nRobinOnFaceSteps;
+        nRobinOnFaceFallbacks += other.nRobinOnFaceFallbacks;
         stopped = stopped || other.stopped;
     }
 
@@ -485,6 +527,18 @@ public:
         return nCappedWalks;
     }
 
+    // returns the number of steps from a Robin boundary location taken with
+    // WalkSettings::robinOnFaceStepCorrection (0 when the setting is off)
+    long long getRobinOnFaceStepCount() const {
+        return nRobinOnFaceSteps;
+    }
+
+    // returns the number of those steps that kept the original terms because their ray hit
+    // the reflecting boundary
+    long long getRobinOnFaceFallbackCount() const {
+        return nRobinOnFaceFallbacks;
+    }
+
     // returns true if a stop request ended any solve into these statistics (since the
     // last reset) before all of its requested walks were run; the estimate then rests on
     // fewer walks than requested
@@ -509,6 +563,7 @@ protected:
     int nSolutionEstimates, nGradientEstimates;
     int totalWalkLength, totalSplits;
     int nCappedWalks;
+    long long nRobinOnFaceSteps, nRobinOnFaceFallbacks;
     bool stopped;
 };
 
